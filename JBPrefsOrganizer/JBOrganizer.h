@@ -4,12 +4,9 @@
 
 @interface JBOrganizer : NSObject
 
-// 延迟重试（设置加载第三方 App 是异步的，一直试到抓到列表为止）
-+ (void)scheduleOrganize:(PSListController *)root;
-
-// 入口：把根页里的第三方设置项按来源分组，插入「归类」入口
-// 返回 YES = 整理完成或无需整理；NO = 第三方入口还没加载出来，稍后重试
-+ (BOOL)organizeRootController:(PSListController *)root;
+// 重排整张根页 specifier 表：摘掉插件 / 应用 / 系统应用入口，插入三个归类入口
+// 返回 YES = 这次确实改动了表，调用方应让表格重载
++ (BOOL)organizeRoot:(PSListController *)root;
 
 // 分类页面取数据
 + (NSArray<PSSpecifier *> *)specifiersForCategory:(NSString *)category;

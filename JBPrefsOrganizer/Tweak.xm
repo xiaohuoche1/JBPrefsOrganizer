@@ -10,17 +10,10 @@
 // ============================================================================
 // 季伯归类 —— 设置页插件归类
 //
-// 思路：不重建任何设置页，只重排 PSUIPrefsListController 的 _specifiers。
-//   1. 等系统把根页 specifier 数组建完（拦截第三方设置加载 + viewWillAppear）
-//   2. 按 PSSpecifier.detail 反查 bundle 路径，分出：
-//        插件  <jbroot>/Library/PreferenceBundles/...
-//        系统  /System/Library/PreferenceBundles/...
-//        应用  /var/containers/Bundle/Application/...
-//   3. 把对应行从根页摘掉，塞进三个自建分类控制器（对象原样搬，detail 不变，
-//      所以点进去仍是插件自己的设置页）
-//   4. 在根页原位置插入「归类」分组 + 插件 / 应用 / 系统应用入口
-//
-// 设置面板改完发 Darwin 通知，本进程 reloadSpecifiers 重新构建后再次归类。
+// 做法参考 PreferenceOrganizer2（开源）：不逐条 remove/insert，而是在
+// PSUIPrefsListController 每次重排表格（reloadSpecifiers）之前，把整张
+// specifier 表重新算一遍，属于插件 / 应用 / 系统应用的入口整体摘下，
+// 再把三个归类入口插回原位。这样第三方入口分几批到达都能一次收干净。
 // ============================================================================
 
 static __weak PSListController *_jboRootController = nil;
@@ -66,65 +59,37 @@ static void JBOHandleReloadNotification(CFNotificationCenterRef center,
         if ([root respondsToSelector:@selector(reloadSpecifiers)]) {
             [root reloadSpecifiers];
         }
-        [JBOrganizer scheduleOrganize:root];
     });
-}
-
-#pragma mark - 第三方设置加载（私有方法，运行时判空再挂）
-
-static void (*_jboOrigLoadThirdParty)(id, SEL, id) = NULL;
-
-static void _jboHookLoadThirdParty(id self, SEL _cmd, id completion) {
-    if (_jboOrigLoadThirdParty) _jboOrigLoadThirdParty(self, _cmd, completion);
-    PSListController *root = JBOResolveListController(self);
-    if (!root) return;
-    _jboRootController = root;
-    [JBOrganizer scheduleOrganize:root];
-}
-
-static void (*_jboOrigLoadThirdParty16)(id, SEL, id, BOOL, id) = NULL;
-
-static void _jboHookLoadThirdParty16(id self, SEL _cmd, id apps, BOOL clip, id completion) {
-    if (_jboOrigLoadThirdParty16) _jboOrigLoadThirdParty16(self, _cmd, apps, clip, completion);
-    PSListController *root = JBOResolveListController(self);
-    if (!root) return;
-    _jboRootController = root;
-    [JBOrganizer scheduleOrganize:root];
-}
-
-static void JBOInstallPrivateHook(void) {
-    Class cls = objc_getClass("PSUIPrefsListController");
-    if (!cls) return;
-
-    SEL sel = sel_registerName("_loadThirdPartySpecifiersWithCompletion:");
-    Method method = class_getInstanceMethod(cls, sel);
-    if (!method) {
-        NSLog(@"[季伯归类] 未找到 _loadThirdPartySpecifiersWithCompletion:，靠 viewWillAppear 兜底");
-        return;
-    }
-    MSHookMessageEx(cls, sel, (IMP)_jboHookLoadThirdParty, (IMP *)&_jboOrigLoadThirdParty);
-
-    // iOS 16+ 换成带 shouldAddAppClipSpecifier 的版本，两个都挂上，哪个存在走哪个
-    SEL sel16 = sel_registerName("_reallyLoadThirdPartySpecifiersForApps:shouldAddAppClipSpecifier:withCompletion:");
-    Method method16 = class_getInstanceMethod(cls, sel16);
-    if (method16) {
-        MSHookMessageEx(cls, sel16, (IMP)_jboHookLoadThirdParty16, (IMP *)&_jboOrigLoadThirdParty16);
-    }
 }
 
 #pragma mark - 根页 hook
 
+static BOOL _jboInsideReload = NO;
+
 %hook PSUIPrefsListController
 
-- (void)viewWillAppear:(BOOL)animated {
+// 父类重排完再归类，改完的数组需要再刷一次表；用标志位防重入
+- (void)reloadSpecifiers {
+    if (_jboInsideReload) {
+        %orig;
+        return;
+    }
+    _jboInsideReload = YES;
     %orig;
-    _jboRootController = JBOResolveListController(self);
-    [JBOrganizer scheduleOrganize:_jboRootController];
+    _jboInsideReload = NO;
+
+    _jboRootController = (PSListController *)self;
+    if ([JBOrganizer organizeRoot:(PSListController *)self]) {
+        _jboInsideReload = YES;
+        %orig;
+        _jboInsideReload = NO;
+    }
 }
 
-- (void)reloadSpecifiers {
+- (void)viewWillAppear:(BOOL)animated {
+    _jboRootController = (PSListController *)self;
+    [JBOrganizer organizeRoot:(PSListController *)self];
     %orig;
-    [JBOrganizer scheduleOrganize:(PSListController *)self];
 }
 
 %end
@@ -134,7 +99,7 @@ static void JBOInstallPrivateHook(void) {
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
     _jboRootController = JBOResolveListController(self);
-    [JBOrganizer scheduleOrganize:_jboRootController];
+    if (_jboRootController) [JBOrganizer organizeRoot:_jboRootController];
 }
 
 %end
@@ -142,8 +107,6 @@ static void JBOInstallPrivateHook(void) {
 #pragma mark - 入口
 
 %ctor {
-    JBOInstallPrivateHook();
-
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                     NULL,
                                     JBOHandleReloadNotification,
