@@ -12,6 +12,26 @@ static NSMutableArray *_jbApps = nil;
 static NSMutableArray *_jbSystem = nil;
 static BOOL _jbBusy = NO;
 
+// 入口常常把 bundle 存成 bundle id 字符串而不是路径，这时去常见位置找一下
+static NSString *JBOFindPrefBundlePath(NSString *bundleID) {
+	if (![bundleID isKindOfClass:[NSString class]] || bundleID.length < 3) return nil;
+	if ([bundleID rangeOfString:@".bundle"].location != NSNotFound) return bundleID;
+
+	NSArray *dirs = @[
+		JBOJBRootPath(@"Library/PreferenceBundles"),
+		@"/Library/PreferenceBundles",
+		@"/System/Library/PreferenceBundles",
+		@"/System/Library/PrivateFrameworks/Preferences.framework",
+		JBOJBRootPath(@"Library/PreferenceLoader/Preferences")
+	];
+	NSString *name = [bundleID stringByAppendingString:@".bundle"];
+	for (NSString *dir in dirs) {
+		NSString *p = [dir stringByAppendingPathComponent:name];
+		if ([[NSFileManager defaultManager] fileExistsAtPath:p]) return p;
+	}
+	return nil;
+}
+
 // PSSpecifier 在部分系统版本上没有 isGroupSpecifier，直接发消息会 unrecognized selector。
 static BOOL JBOIsGroupSpecifier(id spec) {
 	if (!spec) return NO;
@@ -66,10 +86,30 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 		id p = [spec propertyForKey:@"path"];
 		if ([p isKindOfClass:[NSString class]]) path = p;
 	}
+	// target 所属 bundle（部分入口 detail 为空，由 target 控制器代管）
+	if (!path.length) {
+		id target = [spec propertyForKey:@"target"];
+		if (target) {
+			Class cls = object_getClass(target);
+			if (cls) path = [NSBundle bundleForClass:cls].bundlePath;
+		}
+	}
+
+	// bundle 存成 bundle id 字符串时按文件系统找
+	if (!path.length) {
+		id b = [spec propertyForKey:@"bundle"];
+		if ([b isKindOfClass:[NSString class]]) path = JBOFindPrefBundlePath(b);
+	}
+	if (!path.length) {
+		id ident = [spec propertyForKey:@"identifier"];
+		if ([ident isKindOfClass:[NSString class]]) path = JBOFindPrefBundlePath(ident);
+	}
 	if (![path isKindOfClass:[NSString class]] || !path.length) return nil;
 
 	// 自己的入口不进「插件」组
 	if ([path rangeOfString:@"JBPrefsOrganizerPrefs.bundle"].location != NSNotFound) return nil;
+	id ident = [spec propertyForKey:@"identifier"];
+	if ([ident isKindOfClass:[NSString class]] && [ident rangeOfString:@"com.jiboteng.prefsorganizer"].location != NSNotFound) return nil;
 
 	if ([path rangeOfString:@"/Library/PreferenceBundles/"].location != NSNotFound) {
 		if ([path rangeOfString:@"/System/Library/"].location != NSNotFound) return nil;
@@ -240,14 +280,7 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 		}
 	}
 
-	NSUInteger groups = 0;
-	for (NSUInteger i = 0; i < n; i++) {
-		if (JBOIsGroupSpecifier(arr[i])) {
-			groups++;
-			if (groups == 2) return i;
-		}
-	}
-	return n;
+	return 0;
 }
 
 + (NSArray<PSSpecifier *> *)specifiersForCategory:(NSString *)category {
