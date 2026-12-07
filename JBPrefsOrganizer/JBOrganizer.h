@@ -8,6 +8,9 @@
 // 返回 YES = 这次确实改动了表，调用方应让表格重载
 + (BOOL)organizeRoot:(PSListController *)root;
 
+// 直接对一张 specifier 表做归类（取 specifiers 时调用，幂等）
++ (BOOL)organizeSpecifiers:(NSMutableArray *)specs;
+
 // 分类页面取数据
 + (NSArray<PSSpecifier *> *)specifiersForCategory:(NSString *)category;
 

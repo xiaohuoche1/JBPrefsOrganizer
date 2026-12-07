@@ -64,32 +64,17 @@ static void JBOHandleReloadNotification(CFNotificationCenterRef center,
 
 #pragma mark - 根页 hook
 
-static BOOL _jboInsideReload = NO;
-
 %hook PSUIPrefsListController
 
-// 父类重排完再归类，改完的数组需要再刷一次表；用标志位防重入
-- (void)reloadSpecifiers {
-    if (_jboInsideReload) {
-        %orig;
-        return;
-    }
-    _jboInsideReload = YES;
-    %orig;
-    _jboInsideReload = NO;
-
+// PreferenceOrganizer2 的挂法：直接改 -specifiers 返回的那张表。
+// 设置框架每次重排表格都会走这里，所以晚到的第三方入口下一轮也会被收进来。
+- (NSMutableArray *)specifiers {
+    NSMutableArray *specs = %orig();
     _jboRootController = (PSListController *)self;
-    if ([JBOrganizer organizeRoot:(PSListController *)self]) {
-        _jboInsideReload = YES;
-        %orig;
-        _jboInsideReload = NO;
+    if ([specs isKindOfClass:[NSMutableArray class]]) {
+        [JBOrganizer organizeSpecifiers:specs];
     }
-}
-
-- (void)viewWillAppear:(BOOL)animated {
-    _jboRootController = (PSListController *)self;
-    [JBOrganizer organizeRoot:(PSListController *)self];
-    %orig;
+    return specs;
 }
 
 %end
