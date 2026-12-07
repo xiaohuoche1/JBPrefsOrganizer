@@ -1,6 +1,6 @@
 Package: com.jiboteng.prefsorganizer
 Name: 季伯归类
-Version: 0.1.0-test
+Version: 0.1.1-test
 Architecture: iphoneos-arm64
 Section: Tweaks
 Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0), firmware (<< 17.3.2)

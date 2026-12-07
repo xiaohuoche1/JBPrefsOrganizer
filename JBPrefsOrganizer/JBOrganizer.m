@@ -8,6 +8,25 @@ static NSMutableArray *_jbApps = nil;
 static NSMutableArray *_jbSystem = nil;
 static BOOL _jbOrganizing = NO;
 
+
+// PSSpecifier 在部分系统版本上没有 isGroupSpecifier，直接发消息会 unrecognized selector 崩掉设置 App。
+// 这里按「方法存在才调用 → cell 是否为 PSGroupCell → isGroup 属性」三级兜底，全部用运行时 C API，不做盲发消息。
+static BOOL JBOIsGroupSpecifier(id spec) {
+	if (!spec) return NO;
+	SEL sel = NSSelectorFromString(@"isGroupSpecifier");
+	Method m = class_getInstanceMethod(object_getClass(spec), sel);
+	if (m) {
+		BOOL (*imp)(id, SEL) = (BOOL (*)(id, SEL))method_getImplementation(m);
+		return imp(spec, sel);
+	}
+	id cell = [spec propertyForKey:@"cell"];
+	Class groupCell = objc_getClass("PSGroupCell");
+	if (cell && object_isClass(cell) && (Class)cell == groupCell) return YES;
+	id isGroup = [spec propertyForKey:@"isGroup"];
+	if ([isGroup respondsToSelector:@selector(boolValue)]) return [isGroup boolValue];
+	return NO;
+}
+
 @implementation JBOrganizer
 
 #pragma mark - 分类判定
@@ -17,7 +36,7 @@ static BOOL _jbOrganizing = NO;
 //   系统   /System/Library/PreferenceBundles/xxx.bundle
 //   应用   /private/var/containers/Bundle/Application/.../XXX.app
 + (NSString *)categoryForSpecifier:(PSSpecifier *)spec {
-	if (!spec || [spec isGroupSpecifier]) return nil;
+	if (!spec || JBOIsGroupSpecifier(spec)) return nil;
 
 	NSString *path = nil;
 
@@ -116,7 +135,11 @@ static BOOL _jbOrganizing = NO;
 	if ([self hasMarkerInSpecifiers:specs]) return;   // 已经整理过
 
 	_jbOrganizing = YES;
-	[self _organize:root specs:specs];
+	@try {
+		[self _organize:root specs:specs];
+	} @catch (id e) {
+		NSLog(@"[季伯归类] 整理中止：%@", e);
+	}
 	_jbOrganizing = NO;
 }
 
@@ -220,10 +243,10 @@ static BOOL _jbOrganizing = NO;
 	NSUInteger i = 0;
 	while (i < arr.count) {
 		PSSpecifier *s = arr[i];
-		if (![s isGroupSpecifier]) { i++; continue; }
+		if (!JBOIsGroupSpecifier(s)) { i++; continue; }
 
 		NSUInteger j = i + 1;
-		while (j < arr.count && ![(PSSpecifier *)arr[j] isGroupSpecifier]) j++;
+		while (j < arr.count && !JBOIsGroupSpecifier(arr[j])) j++;
 		if (j == i + 1) {   // 后面紧跟分组头或已到末尾 → 空组
 			[arr removeObjectAtIndex:i];
 			continue;
@@ -241,14 +264,14 @@ static BOOL _jbOrganizing = NO;
 		if ([ident isKindOfClass:[NSString class]] &&
 		    [ident rangeOfString:@"APPLE_ACCOUNT" options:NSCaseInsensitiveSearch].location != NSNotFound) {
 			NSUInteger j = i + 1;
-			while (j < n && ![(PSSpecifier *)arr[j] isGroupSpecifier]) j++;
+			while (j < n && !JBOIsGroupSpecifier(arr[j])) j++;
 			return j;
 		}
 	}
 
 	NSUInteger groups = 0;
 	for (NSUInteger i = 0; i < n; i++) {
-		if ([(PSSpecifier *)arr[i] isGroupSpecifier]) {
+		if (JBOIsGroupSpecifier(arr[i])) {
 			groups++;
 			if (groups == 2) return i;   // 通用分组之后
 		}

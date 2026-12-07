@@ -33,7 +33,7 @@ JBPrefsOrganizer_FILES = JBPrefsOrganizer/Tweak.xm \
                          JBPrefsOrganizer/JBOrganizer.m \
                          JBPrefsOrganizer/JBControllers.m
 JBPrefsOrganizer_FRAMEWORKS = UIKit Foundation CoreFoundation
-JBPrefsOrganizer_CFLAGS = -IJBPrefsOrganizer -fobjc-arc -fno-exceptions -fno-rtti \
+JBPrefsOrganizer_CFLAGS = -IJBPrefsOrganizer -fobjc-arc -fobjc-exceptions \
                           -Wno-unused-parameter -Wno-deprecated-declarations
 JBPrefsOrganizer_LDFLAGS = -undefined dynamic_lookup
 JBPrefsOrganizer_CODESIGN_FLAGS = -SJBPrefsOrganizer/JBPrefsOrganizer.entitlements
@@ -43,7 +43,7 @@ BUNDLE_NAME = JBPrefsOrganizerPrefs
 JBPrefsOrganizerPrefs_FILES = JBPrefsOrganizer/JBPrefsRootListController.m
 JBPrefsOrganizerPrefs_INSTALL_PATH = /Library/PreferenceBundles
 JBPrefsOrganizerPrefs_FRAMEWORKS = UIKit
-JBPrefsOrganizerPrefs_CFLAGS = -IJBPrefsOrganizer -fobjc-arc -fno-exceptions -fno-rtti \
+JBPrefsOrganizerPrefs_CFLAGS = -IJBPrefsOrganizer -fobjc-arc \
                                -Wno-unused-parameter -Wno-deprecated-declarations
 # PSListController 由系统 Preferences 框架在运行时提供，链接期动态查找放行
 JBPrefsOrganizerPrefs_LDFLAGS = -undefined dynamic_lookup
