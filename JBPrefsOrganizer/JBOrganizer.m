@@ -9,6 +9,7 @@ static NSMutableArray *_jbSystem = nil;
 static BOOL _jbOrganizing = NO;
 static NSUInteger _jboLastCount = 0;
 static NSInteger _jboStablePolls = 0;
+static NSTimeInterval _jboAbsorbUntil = 0;
 
 static NSMutableArray *JBOBucket(NSString *category) {
 	if ([category isEqualToString:JBOCategoryTweak])  return _jbTweaks;
@@ -91,6 +92,9 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 		if ([p isKindOfClass:[NSString class]]) path = p;
 	}
 	if (![path isKindOfClass:[NSString class]] || !path.length) return nil;
+
+	// 自己不进「插件」组，免得入口在组里自己指自己
+	if ([path rangeOfString:@"JBPrefsOrganizerPrefs.bundle"].location != NSNotFound) return nil;
 
 	// 先判插件：rootless 的 /var/jb/Library/... 同样会命中
 	if ([path rangeOfString:@"/Library/PreferenceBundles/"].location != NSNotFound) {
@@ -276,7 +280,9 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 		} @catch (id e) {
 			NSLog(@"[季伯归类] 补收中止：%@", e);
 		}
-		return added ? NO : YES;                                          // 还有新入口就继续轮询
+		// 第三方入口是分批进来的：首次整理后留一段吸收窗口，期间持续补收
+		BOOL windowOpen = (CFAbsoluteTimeGetCurrent() < _jboAbsorbUntil);
+		return (added || windowOpen) ? NO : YES;
 	}
 
 	// 第三方入口是一批批补进来的：数量连续两次不变才认为加载稳定，避免只归类了前几项
@@ -372,6 +378,7 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 		[root insertSpecifier:entries[i] atIndex:index + i animated:NO];
 	}
 
+	_jboAbsorbUntil = CFAbsoluteTimeGetCurrent() + 12.0;
 	NSLog(@"[季伯归类] 已归类：插件 %lu / 应用 %lu / 系统 %lu，插入位置 %lu",
 	      (unsigned long)tweaks.count, (unsigned long)apps.count, (unsigned long)system.count, (unsigned long)index);
 	return YES;
