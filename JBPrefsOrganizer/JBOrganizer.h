@@ -4,11 +4,12 @@
 
 @interface JBOrganizer : NSObject
 
-// 入口：把根页里的第三方设置项按来源分组，插入「归类」入口
-+ (void)organizeRootController:(PSListController *)root;
-
-// 延迟重试（设置加载第三方 App 是异步的，多打几枪保证吃到完整列表）
+// 延迟重试（设置加载第三方 App 是异步的，一直试到抓到列表为止）
 + (void)scheduleOrganize:(PSListController *)root;
+
+// 入口：把根页里的第三方设置项按来源分组，插入「归类」入口
+// 返回 YES = 整理完成或无需整理；NO = 第三方入口还没加载出来，稍后重试
++ (BOOL)organizeRootController:(PSListController *)root;
 
 // 分类页面取数据
 + (NSArray<PSSpecifier *> *)specifiersForCategory:(NSString *)category;

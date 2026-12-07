@@ -7,6 +7,8 @@ static NSMutableArray *_jbTweaks = nil;
 static NSMutableArray *_jbApps = nil;
 static NSMutableArray *_jbSystem = nil;
 static BOOL _jbOrganizing = NO;
+static NSUInteger _jboLastCount = 0;
+static NSInteger _jboStablePolls = 0;
 
 
 // PSSpecifier 在部分系统版本上没有 isGroupSpecifier，直接发消息会 unrecognized selector 崩掉设置 App。
@@ -108,13 +110,17 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 #pragma mark - 主流程
 
 + (void)scheduleOrganize:(PSListController *)root {
+	[self scheduleOrganize:root attempt:0];
+}
+
++ (void)scheduleOrganize:(PSListController *)root attempt:(NSInteger)attempt {
 	if (!root) return;
-	// 设置 App 的第三方入口是异步补进来的，多打几枪保证吃到完整列表
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-		[JBOrganizer organizeRootController:root];
-	});
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.70 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-		[JBOrganizer organizeRootController:root];
+	double delay = (attempt == 0) ? 0.2 : 0.5;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		BOOL settled = [JBOrganizer organizeRootController:root];
+		if (!settled && attempt < 24) {
+			[JBOrganizer scheduleOrganize:root attempt:attempt + 1];
+		}
 	});
 }
 
@@ -125,50 +131,56 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 	return NO;
 }
 
-+ (void)organizeRootController:(PSListController *)root {
-	if (!root || _jbOrganizing) return;
-	if (!JBOBool(@"JBOEnabled", YES)) return;
++ (BOOL)organizeRootController:(PSListController *)root {
+	if (!root || _jbOrganizing) return YES;
+	if (!JBOBool(@"JBOEnabled", YES)) return YES;
 
 	NSArray *specs = nil;
 	if ([root respondsToSelector:@selector(specifiers)]) specs = [root specifiers];
-	if (![specs isKindOfClass:[NSArray class]] || !specs.count) return;
-	if ([self hasMarkerInSpecifiers:specs]) return;   // 已经整理过
+	if (![specs isKindOfClass:[NSArray class]] || !specs.count) return NO;   // 页面还没建好，过会儿再试
+	if ([self hasMarkerInSpecifiers:specs]) return YES;                       // 已经整理过
+
+	// 第三方入口是一批批补进来的：数量连续两次不变才认为加载稳定，避免只归类了前几项
+	if (specs.count != _jboLastCount) {
+		_jboLastCount = specs.count;
+		_jboStablePolls = 0;
+		return NO;
+	}
+	_jboStablePolls++;
+	if (_jboStablePolls < 2) return NO;
+	_jboStablePolls = 0;
 
 	_jbOrganizing = YES;
+	BOOL settled = YES;
 	@try {
-		[self _organize:root specs:specs];
+		settled = [self _organize:root specs:specs];
 	} @catch (id e) {
 		NSLog(@"[季伯归类] 整理中止：%@", e);
 	}
 	_jbOrganizing = NO;
+	return settled;
 }
 
-+ (void)_organize:(PSListController *)root specs:(NSArray *)specs {
++ (BOOL)_organize:(PSListController *)root specs:(NSArray *)specs {
 	NSMutableArray *tweaks = [NSMutableArray array];
 	NSMutableArray *apps = [NSMutableArray array];
 	NSMutableArray *system = [NSMutableArray array];
-	NSMutableArray *kept = [NSMutableArray arrayWithCapacity:specs.count];
 
 	for (PSSpecifier *s in specs) {
 		NSString *category = [self categoryForSpecifier:s];
-		if (category && [self shouldGroupCategory:category]) {
-			if ([category isEqualToString:JBOCategoryTweak])       [tweaks addObject:s];
-			else if ([category isEqualToString:JBOCategoryApp])    [apps addObject:s];
-			else if ([category isEqualToString:JBOCategorySystem]) [system addObject:s];
-		} else {
-			[kept addObject:s];
-		}
+		if (!category || ![self shouldGroupCategory:category]) continue;
+		if ([category isEqualToString:JBOCategoryTweak])       [tweaks addObject:s];
+		else if ([category isEqualToString:JBOCategoryApp])    [apps addObject:s];
+		else if ([category isEqualToString:JBOCategorySystem]) [system addObject:s];
 	}
 
-	if (!tweaks.count && !apps.count && !system.count) return;
+	// 第三方入口是异步补进来的，这会儿一个都没抓到说明还没加载完，交给外层重试
+	if (!tweaks.count && !apps.count && !system.count) return NO;
 
 	_jbTweaks = tweaks;
 	_jbApps = apps;
 	_jbSystem = system;
 
-	[self removeEmptyGroups:kept];
-
-	// 组装「归类」入口：一个分组 + 最多三行
 	NSMutableArray *entries = [NSMutableArray array];
 	PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@""];
 	[group setProperty:@"jbo-group" forKey:@"identifier"];
@@ -178,43 +190,51 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 	BOOL showCount = JBOBool(@"JBOShowCount", YES);
 
 	if (tweaks.count) {
-		NSString *title = JBOString(@"JBOTweakTitle", @"插件");
 		[entries addObject:[self linkSpecifier:JBOCategoryTweak
-		                                 title:title
+		                                 title:JBOString(@"JBOTweakTitle", @"插件")
 		                                 count:tweaks.count
 		                              showCount:showCount
 		                                 detail:[JBTweakListController class]
 		                                   icon:@"JBOTweaks"]];
 	}
 	if (apps.count) {
-		NSString *title = JBOString(@"JBOAppsTitle", @"应用");
 		[entries addObject:[self linkSpecifier:JBOCategoryApp
-		                                 title:title
+		                                 title:JBOString(@"JBOAppsTitle", @"应用")
 		                                 count:apps.count
 		                              showCount:showCount
 		                                 detail:[JBAppListController class]
 		                                   icon:@"JBOApps"]];
 	}
 	if (system.count) {
-		NSString *title = JBOString(@"JBOSystemTitle", @"系统应用");
 		[entries addObject:[self linkSpecifier:JBOCategorySystem
-		                                 title:title
+		                                 title:JBOString(@"JBOSystemTitle", @"系统应用")
 		                                 count:system.count
 		                              showCount:showCount
 		                                 detail:[JBSystemListController class]
 		                                   icon:@"JBOSystem"]];
 	}
 
-	NSUInteger index = (JBOInt(@"JBOPosition", 0) == 0) ? [self topInsertIndex:kept] : kept.count;
-	NSIndexSet *set = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(index, entries.count)];
-	[kept insertObjects:entries atIndexes:set];
+	// 先把要搬走的行从根页摘掉，再清掉被搬空的分组头，最后在原位插入归类入口。
+	// 这些 API 会让 PSListController 自己更新表格；直接 setSpecifiers: 只改数组不刷新。
+	NSMutableArray *moved = [NSMutableArray array];
+	[moved addObjectsFromArray:tweaks];
+	[moved addObjectsFromArray:apps];
+	[moved addObjectsFromArray:system];
+	for (PSSpecifier *s in moved) {
+		[root removeSpecifier:s animated:NO];
+	}
 
-	if ([root respondsToSelector:@selector(setSpecifiers:)]) {
-		[root setSpecifiers:kept];
+	[self removeEmptyGroupsFromRoot:root];
+
+	NSArray *current = [root specifiers];
+	NSUInteger index = (JBOInt(@"JBOPosition", 0) == 0) ? [self topInsertIndex:current] : current.count;
+	for (NSUInteger i = 0; i < entries.count; i++) {
+		[root insertSpecifier:entries[i] atIndex:index + i animated:NO];
 	}
 
 	NSLog(@"[季伯归类] 已归类：插件 %lu / 应用 %lu / 系统 %lu，插入位置 %lu",
 	      (unsigned long)tweaks.count, (unsigned long)apps.count, (unsigned long)system.count, (unsigned long)index);
+	return YES;
 }
 
 + (PSSpecifier *)linkSpecifier:(NSString *)category
@@ -239,19 +259,16 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 }
 
 // 删掉「本来有行、被我们搬空」的分组头，避免留下空白灰条
-+ (void)removeEmptyGroups:(NSMutableArray *)arr {
-	NSUInteger i = 0;
-	while (i < arr.count) {
-		PSSpecifier *s = arr[i];
-		if (!JBOIsGroupSpecifier(s)) { i++; continue; }
-
-		NSUInteger j = i + 1;
-		while (j < arr.count && !JBOIsGroupSpecifier(arr[j])) j++;
-		if (j == i + 1) {   // 后面紧跟分组头或已到末尾 → 空组
-			[arr removeObjectAtIndex:i];
-			continue;
-		}
-		i = j;
++ (void)removeEmptyGroupsFromRoot:(PSListController *)root {
+	NSArray *cur = [root specifiers];
+	NSMutableArray *toRemove = [NSMutableArray array];
+	for (NSUInteger i = 0; i < cur.count; i++) {
+		if (!JBOIsGroupSpecifier(cur[i])) continue;
+		BOOL isEmpty = (i + 1 >= cur.count) || JBOIsGroupSpecifier(cur[i + 1]);
+		if (isEmpty) [toRemove addObject:cur[i]];
+	}
+	for (PSSpecifier *g in toRemove) {
+		[root removeSpecifier:g animated:NO];
 	}
 }
 

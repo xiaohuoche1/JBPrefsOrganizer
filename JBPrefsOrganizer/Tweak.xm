@@ -50,6 +50,14 @@ static void _jboHookLoadThirdParty(id self, SEL _cmd, id completion) {
     [JBOrganizer scheduleOrganize:(PSListController *)self];
 }
 
+static void (*_jboOrigLoadThirdParty16)(id, SEL, id, BOOL, id) = NULL;
+
+static void _jboHookLoadThirdParty16(id self, SEL _cmd, id apps, BOOL clip, id completion) {
+    if (_jboOrigLoadThirdParty16) _jboOrigLoadThirdParty16(self, _cmd, apps, clip, completion);
+    _jboRootController = (PSListController *)self;
+    [JBOrganizer scheduleOrganize:(PSListController *)self];
+}
+
 static void JBOInstallPrivateHook(void) {
     Class cls = objc_getClass("PSUIPrefsListController");
     if (!cls) return;
@@ -61,6 +69,13 @@ static void JBOInstallPrivateHook(void) {
         return;
     }
     MSHookMessageEx(cls, sel, (IMP)_jboHookLoadThirdParty, (IMP *)&_jboOrigLoadThirdParty);
+
+    // iOS 16+ 换成带 shouldAddAppClipSpecifier 的版本，两个都挂上，哪个存在走哪个
+    SEL sel16 = sel_registerName("_reallyLoadThirdPartySpecifiersForApps:shouldAddAppClipSpecifier:withCompletion:");
+    Method method16 = class_getInstanceMethod(cls, sel16);
+    if (method16) {
+        MSHookMessageEx(cls, sel16, (IMP)_jboHookLoadThirdParty16, (IMP *)&_jboOrigLoadThirdParty16);
+    }
 }
 
 #pragma mark - 根页 hook
