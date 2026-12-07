@@ -61,7 +61,7 @@ static void JBOHandleReloadNotification(CFNotificationCenterRef center,
                                         const void *object,
                                         CFDictionaryRef userInfo) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        PSListController *root = _jboRootController;
+        PSListController *root = JBOResolveListController(_jboRootController);
         if (!root) return;
         if ([root respondsToSelector:@selector(reloadSpecifiers)]) {
             [root reloadSpecifiers];
@@ -118,8 +118,8 @@ static void JBOInstallPrivateHook(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    _jboRootController = (PSListController *)self;
-    [JBOrganizer scheduleOrganize:(PSListController *)self];
+    _jboRootController = JBOResolveListController(self);
+    [JBOrganizer scheduleOrganize:_jboRootController];
 }
 
 - (void)reloadSpecifiers {
@@ -133,8 +133,8 @@ static void JBOInstallPrivateHook(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    _jboRootController = (PSListController *)self;
-    [JBOrganizer scheduleOrganize:(PSListController *)self];
+    _jboRootController = JBOResolveListController(self);
+    [JBOrganizer scheduleOrganize:_jboRootController];
 }
 
 %end

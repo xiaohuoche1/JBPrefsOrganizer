@@ -125,7 +125,7 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 
 // 第三方设置项是一批批异步补进来的。第一轮整理完后再进来的，继续收进缓存，
 // 并同步入口行上的数量；原先没有入口的分类（例如插件第一轮一个都没抓到）这时补一行。
-+ (void)absorbLateSpecifiers:(PSListController *)root specs:(NSArray *)specs {
++ (BOOL)absorbLateSpecifiers:(PSListController *)root specs:(NSArray *)specs {
 	NSMutableArray *lateTweaks = [NSMutableArray array];
 	NSMutableArray *lateApps = [NSMutableArray array];
 	NSMutableArray *lateSystem = [NSMutableArray array];
@@ -141,7 +141,7 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 		else if ([category isEqualToString:JBOCategorySystem]) [lateSystem addObject:s];
 	}
 
-	if (!lateTweaks.count && !lateApps.count && !lateSystem.count) return;
+	if (!lateTweaks.count && !lateApps.count && !lateSystem.count) return NO;
 
 	JBOAppendToBucket(JBOCategoryTweak, lateTweaks);
 	JBOAppendToBucket(JBOCategoryApp, lateApps);
@@ -158,6 +158,7 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 	[self ensureCategoryLinks:root];
 	NSLog(@"[季伯归类] 补收：插件 +%lu / 应用 +%lu / 系统 +%lu",
 	      (unsigned long)lateTweaks.count, (unsigned long)lateApps.count, (unsigned long)lateSystem.count);
+	return YES;
 }
 
 // 按当前缓存更新入口行数量；缺入口的分类补一行（插在归类分组头后面）
@@ -269,12 +270,13 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 	if ([root respondsToSelector:@selector(specifiers)]) specs = [root specifiers];
 	if (![specs isKindOfClass:[NSArray class]] || !specs.count) return NO;   // 页面还没建好，过会儿再试
 	if ([self hasMarkerInSpecifiers:specs]) {                             // 已经整理过：收掉后面补进来的入口
+		BOOL added = NO;
 		@try {
-			[self absorbLateSpecifiers:root specs:specs];
+			added = [self absorbLateSpecifiers:root specs:specs];
 		} @catch (id e) {
 			NSLog(@"[季伯归类] 补收中止：%@", e);
 		}
-		return YES;
+		return added ? NO : YES;                                          // 还有新入口就继续轮询
 	}
 
 	// 第三方入口是一批批补进来的：数量连续两次不变才认为加载稳定，避免只归类了前几项
