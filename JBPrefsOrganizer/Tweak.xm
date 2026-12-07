@@ -25,6 +25,34 @@
 
 static __weak PSListController *_jboRootController = nil;
 
+// 16.x 的根页是 PSUIPrefsRootController（导航控制器），真正带 specifier 的是它下面的
+// PSUIPrefsListController。拿错对象会给导航控制器发 reloadSpecifiers → unrecognized selector。
+static PSListController *JBOResolveListController(id obj) {
+    if (!obj) return nil;
+    Class psList = objc_getClass("PSListController");
+    if (psList && [obj isKindOfClass:psList] && [obj respondsToSelector:@selector(specifiers)]) {
+        return (PSListController *)obj;
+    }
+    if ([obj isKindOfClass:[UINavigationController class]]) {
+        UINavigationController *nav = (UINavigationController *)obj;
+        for (UIViewController *vc in nav.viewControllers) {
+            if ([vc isKindOfClass:psList] && [vc respondsToSelector:@selector(specifiers)]) {
+                return (PSListController *)vc;
+            }
+        }
+        id top = nav.topViewController;
+        if ([top isKindOfClass:psList] && [top respondsToSelector:@selector(specifiers)]) {
+            return (PSListController *)top;
+        }
+    }
+    id content = nil;
+    @try { content = [obj valueForKey:@"contentController"]; } @catch (id e) { content = nil; }
+    if ([content isKindOfClass:psList] && [content respondsToSelector:@selector(specifiers)]) {
+        return (PSListController *)content;
+    }
+    return nil;
+}
+
 #pragma mark - 设置变更通知
 
 static void JBOHandleReloadNotification(CFNotificationCenterRef center,
@@ -35,7 +63,9 @@ static void JBOHandleReloadNotification(CFNotificationCenterRef center,
     dispatch_async(dispatch_get_main_queue(), ^{
         PSListController *root = _jboRootController;
         if (!root) return;
-        [root reloadSpecifiers];
+        if ([root respondsToSelector:@selector(reloadSpecifiers)]) {
+            [root reloadSpecifiers];
+        }
         [JBOrganizer scheduleOrganize:root];
     });
 }
@@ -46,16 +76,20 @@ static void (*_jboOrigLoadThirdParty)(id, SEL, id) = NULL;
 
 static void _jboHookLoadThirdParty(id self, SEL _cmd, id completion) {
     if (_jboOrigLoadThirdParty) _jboOrigLoadThirdParty(self, _cmd, completion);
-    _jboRootController = (PSListController *)self;
-    [JBOrganizer scheduleOrganize:(PSListController *)self];
+    PSListController *root = JBOResolveListController(self);
+    if (!root) return;
+    _jboRootController = root;
+    [JBOrganizer scheduleOrganize:root];
 }
 
 static void (*_jboOrigLoadThirdParty16)(id, SEL, id, BOOL, id) = NULL;
 
 static void _jboHookLoadThirdParty16(id self, SEL _cmd, id apps, BOOL clip, id completion) {
     if (_jboOrigLoadThirdParty16) _jboOrigLoadThirdParty16(self, _cmd, apps, clip, completion);
-    _jboRootController = (PSListController *)self;
-    [JBOrganizer scheduleOrganize:(PSListController *)self];
+    PSListController *root = JBOResolveListController(self);
+    if (!root) return;
+    _jboRootController = root;
+    [JBOrganizer scheduleOrganize:root];
 }
 
 static void JBOInstallPrivateHook(void) {

@@ -46,6 +46,9 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 	if (detail && object_isClass(detail)) {
 		// detail 是 Class（PSLinkCell 靠它 push 下一级设置页）
 		path = [NSBundle bundleForClass:(Class)detail].bundlePath;
+	} else if ([detail isKindOfClass:[NSString class]] && [detail length]) {
+		Class cls = NSClassFromString(detail);
+		if (cls) path = [NSBundle bundleForClass:cls].bundlePath;
 	}
 
 	// 少数插件入口只挂 PSBundleController，没有 detail
