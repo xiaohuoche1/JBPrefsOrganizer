@@ -33,9 +33,9 @@ JBPrefsOrganizer_FILES = JBPrefsOrganizer/Tweak.xm \
                          JBPrefsOrganizer/JBOrganizer.m \
                          JBPrefsOrganizer/JBControllers.m
 JBPrefsOrganizer_FRAMEWORKS = UIKit Foundation CoreFoundation
-JBPrefsOrganizer_PRIVATE_FRAMEWORKS = Preferences
 JBPrefsOrganizer_CFLAGS = -IJBPrefsOrganizer -fobjc-arc -fno-exceptions -fno-rtti \
                           -Wno-unused-parameter -Wno-deprecated-declarations
+JBPrefsOrganizer_LDFLAGS = -undefined dynamic_lookup
 JBPrefsOrganizer_CODESIGN_FLAGS = -SJBPrefsOrganizer/JBPrefsOrganizer.entitlements
 
 # ---- preference bundle 实例：设置面板控制器二进制 ----
