@@ -10,6 +10,28 @@ static BOOL _jbOrganizing = NO;
 static NSUInteger _jboLastCount = 0;
 static NSInteger _jboStablePolls = 0;
 
+static NSMutableArray *JBOBucket(NSString *category) {
+	if ([category isEqualToString:JBOCategoryTweak])  return _jbTweaks;
+	if ([category isEqualToString:JBOCategoryApp])    return _jbApps;
+	if ([category isEqualToString:JBOCategorySystem]) return _jbSystem;
+	return nil;
+}
+
+static void JBOAppendToBucket(NSString *category, NSArray *items) {
+	if (!items.count) return;
+	if ([category isEqualToString:JBOCategoryTweak]) {
+		if (!_jbTweaks) _jbTweaks = [NSMutableArray array];
+		[_jbTweaks addObjectsFromArray:items];
+	} else if ([category isEqualToString:JBOCategoryApp]) {
+		if (!_jbApps) _jbApps = [NSMutableArray array];
+		[_jbApps addObjectsFromArray:items];
+	} else if ([category isEqualToString:JBOCategorySystem]) {
+		if (!_jbSystem) _jbSystem = [NSMutableArray array];
+		[_jbSystem addObjectsFromArray:items];
+	}
+}
+
+
 
 // PSSpecifier 在部分系统版本上没有 isGroupSpecifier，直接发消息会 unrecognized selector 崩掉设置 App。
 // 这里按「方法存在才调用 → cell 是否为 PSGroupCell → isGroup 属性」三级兜底，全部用运行时 C API，不做盲发消息。
@@ -87,6 +109,111 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 	return nil;
 }
 
++ (NSString *)titleForCategory:(NSString *)category {
+	if ([category isEqualToString:JBOCategoryTweak])  return JBOString(@"JBOTweakTitle", @"插件");
+	if ([category isEqualToString:JBOCategoryApp])    return JBOString(@"JBOAppsTitle", @"应用");
+	if ([category isEqualToString:JBOCategorySystem]) return JBOString(@"JBOSystemTitle", @"系统应用");
+	return @"";
+}
+
++ (NSString *)iconForCategory:(NSString *)category {
+	if ([category isEqualToString:JBOCategoryTweak])  return @"JBOTweaks";
+	if ([category isEqualToString:JBOCategoryApp])    return @"JBOApps";
+	if ([category isEqualToString:JBOCategorySystem]) return @"JBOSystem";
+	return nil;
+}
+
+// 第三方设置项是一批批异步补进来的。第一轮整理完后再进来的，继续收进缓存，
+// 并同步入口行上的数量；原先没有入口的分类（例如插件第一轮一个都没抓到）这时补一行。
++ (void)absorbLateSpecifiers:(PSListController *)root specs:(NSArray *)specs {
+	NSMutableArray *lateTweaks = [NSMutableArray array];
+	NSMutableArray *lateApps = [NSMutableArray array];
+	NSMutableArray *lateSystem = [NSMutableArray array];
+
+	for (PSSpecifier *s in specs) {
+		if ([s propertyForKey:@"jboMarker"]) continue;
+		NSString *category = [self categoryForSpecifier:s];
+		if (!category || ![self shouldGroupCategory:category]) continue;
+		NSMutableArray *bucket = JBOBucket(category);
+		if (bucket && [bucket containsObject:s]) continue;
+		if ([category isEqualToString:JBOCategoryTweak])       [lateTweaks addObject:s];
+		else if ([category isEqualToString:JBOCategoryApp])    [lateApps addObject:s];
+		else if ([category isEqualToString:JBOCategorySystem]) [lateSystem addObject:s];
+	}
+
+	if (!lateTweaks.count && !lateApps.count && !lateSystem.count) return;
+
+	JBOAppendToBucket(JBOCategoryTweak, lateTweaks);
+	JBOAppendToBucket(JBOCategoryApp, lateApps);
+	JBOAppendToBucket(JBOCategorySystem, lateSystem);
+
+	NSMutableArray *moved = [NSMutableArray array];
+	[moved addObjectsFromArray:lateTweaks];
+	[moved addObjectsFromArray:lateApps];
+	[moved addObjectsFromArray:lateSystem];
+	for (PSSpecifier *s in moved) {
+		[root removeSpecifier:s animated:NO];
+	}
+
+	[self ensureCategoryLinks:root];
+	NSLog(@"[季伯归类] 补收：插件 +%lu / 应用 +%lu / 系统 +%lu",
+	      (unsigned long)lateTweaks.count, (unsigned long)lateApps.count, (unsigned long)lateSystem.count);
+}
+
+// 按当前缓存更新入口行数量；缺入口的分类补一行（插在归类分组头后面）
++ (void)ensureCategoryLinks:(PSListController *)root {
+	NSArray *specs = [root specifiers];
+	BOOL showCount = JBOBool(@"JBOShowCount", YES);
+	NSMutableSet *present = [NSMutableSet set];
+	NSMutableArray *changed = [NSMutableArray array];
+
+	for (PSSpecifier *s in specs) {
+		NSString *category = [s propertyForKey:@"jboCategory"];
+		if (![category isKindOfClass:[NSString class]] || !category.length) continue;
+		[present addObject:category];
+		NSArray *bucket = JBOBucket(category);
+		NSString *title = [self titleForCategory:category];
+		NSString *label = showCount ? [NSString stringWithFormat:@"%@（%lu）", title, (unsigned long)bucket.count] : title;
+		if (![label isEqualToString:s.name]) {
+			[s setName:label];
+			[changed addObject:s];
+		}
+	}
+
+	NSUInteger groupIndex = NSNotFound;
+	for (NSUInteger i = 0; i < specs.count; i++) {
+		id flag = [specs[i] propertyForKey:@"jbo-group"];
+		if (flag) { groupIndex = i; break; }
+	}
+
+	NSUInteger insertAt = (groupIndex == NSNotFound) ? NSNotFound : groupIndex + 1;
+	NSArray *all = @[ JBOCategoryTweak, JBOCategoryApp, JBOCategorySystem ];
+	for (NSString *category in all) {
+		if ([present containsObject:category]) continue;
+		NSMutableArray *bucket = JBOBucket(category);
+		if (!bucket.count) continue;
+		PSSpecifier *link = [self linkSpecifier:category
+		                                 title:[self titleForCategory:category]
+		                                 count:bucket.count
+		                             showCount:showCount
+		                                detail:([category isEqualToString:JBOCategoryTweak] ? [JBTweakListController class]
+		                                      : [category isEqualToString:JBOCategoryApp] ? [JBAppListController class]
+		                                      : [JBSystemListController class])
+		                                  icon:[self iconForCategory:category]];
+		if (insertAt == NSNotFound) {
+			[root insertSpecifier:link atIndex:0 animated:NO];
+			insertAt = 1;
+		} else {
+			[root insertSpecifier:link atIndex:insertAt animated:NO];
+			insertAt++;
+		}
+	}
+
+	if ([root respondsToSelector:@selector(reloadSpecifier:animated:)]) {
+		for (PSSpecifier *s in changed) [root reloadSpecifier:s animated:NO];
+	}
+}
+
 + (BOOL)shouldGroupCategory:(NSString *)category {
 	if ([category isEqualToString:JBOCategoryTweak])  return JBOBool(@"JBOGroupTweaks", YES);
 	if ([category isEqualToString:JBOCategoryApp])    return JBOBool(@"JBOGroupApps", YES);
@@ -121,7 +248,7 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 	double delay = (attempt == 0) ? 0.2 : 0.5;
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 		BOOL settled = [JBOrganizer organizeRootController:root];
-		if (!settled && attempt < 24) {
+		if (!settled && attempt < 40) {
 			[JBOrganizer scheduleOrganize:root attempt:attempt + 1];
 		}
 	});
@@ -141,7 +268,14 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 	NSArray *specs = nil;
 	if ([root respondsToSelector:@selector(specifiers)]) specs = [root specifiers];
 	if (![specs isKindOfClass:[NSArray class]] || !specs.count) return NO;   // 页面还没建好，过会儿再试
-	if ([self hasMarkerInSpecifiers:specs]) return YES;                       // 已经整理过
+	if ([self hasMarkerInSpecifiers:specs]) {                             // 已经整理过：收掉后面补进来的入口
+		@try {
+			[self absorbLateSpecifiers:root specs:specs];
+		} @catch (id e) {
+			NSLog(@"[季伯归类] 补收中止：%@", e);
+		}
+		return YES;
+	}
 
 	// 第三方入口是一批批补进来的：数量连续两次不变才认为加载稳定，避免只归类了前几项
 	if (specs.count != _jboLastCount) {
@@ -187,6 +321,7 @@ static BOOL JBOIsGroupSpecifier(id spec) {
 	NSMutableArray *entries = [NSMutableArray array];
 	PSSpecifier *group = [PSSpecifier groupSpecifierWithName:@""];
 	[group setProperty:@"jbo-group" forKey:@"identifier"];
+	[group setProperty:@YES forKey:@"jbo-group"];
 	[group setProperty:@YES forKey:@"jboMarker"];
 	[entries addObject:group];
 
